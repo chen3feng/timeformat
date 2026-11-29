@@ -3,6 +3,7 @@ package timeformat
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,6 +19,14 @@ type brokenTime struct {
 	hour, minute, second int
 	nsec                 int
 	loc                  *time.Location
+
+	// Intermediate values used to resolve 12-hour clocks and day-of-year.
+	hour12    int
+	hasHour12 bool
+	pm        bool
+	hasAMPM   bool
+	yday      int
+	hasYDay   bool
 }
 
 type fieldKind int
@@ -32,6 +41,7 @@ const (
 	fieldKind_Month3             // Jan
 	fieldKind_Day                // 1
 	fieldKind_Day2               // 01
+	fieldKind_DaySpace           // ' 1'
 	fieldKind_Hour24             // 15
 	fieldKind_Hour12             // 03
 	fieldKind_Minute             // 5
@@ -41,6 +51,7 @@ const (
 	fieldKind_Weekday            // Monday
 	fieldKind_Weekday3           // Mon
 	fieldKind_Weekday1           // 1
+	fieldKind_YearDay            // 001
 	fieldKind_AMPM               // AM PM
 	fieldKind_ampm               // am pm
 )
@@ -135,6 +146,8 @@ func (f *baseFormat) Append(bs []byte, t time.Time) []byte {
 			bs = append(bs, field.name...)
 		case fieldKind_Year4:
 			bs = appendYear(bs, t)
+		case fieldKind_Year2:
+			bs = appendInt2(bs, t.Year()%100)
 		case fieldKind_Month2:
 			bs = appendMonth2(bs, t)
 		case fieldKind_Month3:
@@ -143,12 +156,26 @@ func (f *baseFormat) Append(bs []byte, t time.Time) []byte {
 			bs = appendMonth(bs, t)
 		case fieldKind_Day2:
 			bs = appendMonthDay(bs, t)
+		case fieldKind_DaySpace:
+			bs = appendDaySpace(bs, t)
 		case fieldKind_Hour24:
 			bs = appendHour(bs, t)
+		case fieldKind_Hour12:
+			bs = appendHour12(bs, t)
 		case fieldKind_Minute2:
 			bs = appendMinute(bs, t)
 		case fieldKind_Second2:
 			bs = appendSecond(bs, t)
+		case fieldKind_Weekday:
+			bs = append(bs, longDayNames[int(t.Weekday())]...)
+		case fieldKind_Weekday3:
+			bs = append(bs, shortDayNames[int(t.Weekday())]...)
+		case fieldKind_YearDay:
+			bs = appendInt(bs, t.YearDay(), 3)
+		case fieldKind_AMPM:
+			bs = appendAMPM(bs, t, false)
+		case fieldKind_ampm:
+			bs = appendAMPM(bs, t, true)
 		}
 	}
 	return bs
@@ -168,6 +195,10 @@ func (f baseFormat) Parse(value string) (time.Time, error) {
 	return time.Date(bt.year, bt.month, bt.day, bt.hour, bt.minute, bt.second, bt.nsec, bt.loc), nil
 }
 
+func isLeapYear(year int) bool {
+	return year%4 == 0 && (year%100 != 0 || year%400 == 0)
+}
+
 // validDay reports whether day exists in the given month and year.
 func validDay(year int, month time.Month, day int) bool {
 	if day < 1 || day > 31 {
@@ -177,12 +208,37 @@ func validDay(year int, month time.Month, day int) bool {
 	case time.April, time.June, time.September, time.November:
 		return day <= 30
 	case time.February:
-		if year%4 == 0 && (year%100 != 0 || year%400 == 0) {
+		if isLeapYear(year) {
 			return day <= 29
 		}
 		return day <= 28
 	}
 	return true
+}
+
+// resolveBrokenTime applies values that depend on fields parsed elsewhere:
+// the 12-hour clock needs the AM/PM marker, and the day of the year needs the
+// year.
+func resolveBrokenTime(bt *brokenTime) error {
+	if bt.hasHour12 {
+		hour := bt.hour12 % 12
+		if bt.hasAMPM && bt.pm {
+			hour += 12
+		}
+		bt.hour = hour
+	}
+	if bt.hasYDay {
+		maxYDay := 365
+		if isLeapYear(bt.year) {
+			maxYDay = 366
+		}
+		if bt.yday < 1 || bt.yday > maxYDay {
+			return fmt.Errorf("invalid day of year %d: out of range [1, %d]", bt.yday, maxYDay)
+		}
+		t := time.Date(bt.year, time.January, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, bt.yday-1)
+		bt.month, bt.day = t.Month(), t.Day()
+	}
+	return nil
 }
 
 func (f baseFormat) parse(value string, bt *brokenTime) error {
@@ -193,6 +249,8 @@ func (f baseFormat) parse(value string, bt *brokenTime) error {
 			value, err = parseString(field.name, value)
 		case fieldKind_Year4:
 			value, err = parseYear(value, bt)
+		case fieldKind_Year2:
+			value, err = parseYear2(value, bt)
 		case fieldKind_Month2:
 			value, err = parseMonth2(value, bt)
 		case fieldKind_Month3:
@@ -201,16 +259,31 @@ func (f baseFormat) parse(value string, bt *brokenTime) error {
 			value, err = parseMonth(value, bt)
 		case fieldKind_Day2:
 			value, err = parseMonthDay(value, bt)
+		case fieldKind_DaySpace:
+			value, err = parseDaySpace(value, bt)
 		case fieldKind_Hour24:
 			value, err = parseHour(value, bt)
+		case fieldKind_Hour12:
+			value, err = parseHour12(value, bt)
 		case fieldKind_Minute2:
 			value, err = parseMinute(value, bt)
 		case fieldKind_Second2:
 			value, err = parseSecond(value, bt)
+		case fieldKind_Weekday:
+			value, err = parseWeekDay(value, bt)
+		case fieldKind_Weekday3:
+			value, err = parseWeekDay3(value, bt)
+		case fieldKind_YearDay:
+			value, err = parseYearDay(value, bt)
+		case fieldKind_AMPM, fieldKind_ampm:
+			value, err = parseAMPM(value, bt)
 		}
 		if err != nil {
 			return err
 		}
+	}
+	if err := resolveBrokenTime(bt); err != nil {
+		return err
 	}
 	if value != "" {
 		return fmt.Errorf("unexpected trailing text %q", value)
@@ -296,6 +369,35 @@ func appendInt2(bs []byte, n int) []byte {
 	return append(bs, ns[0], ns[1])
 }
 
+// appendDaySpace appends the day of month padded with a leading space.
+func appendDaySpace(bs []byte, t time.Time) []byte {
+	if t.Day() < 10 {
+		bs = append(bs, ' ')
+	}
+	return appendInt(bs, t.Day(), 1)
+}
+
+func appendHour12(bs []byte, t time.Time) []byte {
+	hour := t.Hour() % 12
+	if hour == 0 {
+		hour = 12
+	}
+	return appendInt2(bs, hour)
+}
+
+func appendAMPM(bs []byte, t time.Time, lower bool) []byte {
+	if t.Hour() < 12 {
+		if lower {
+			return append(bs, "am"...)
+		}
+		return append(bs, "AM"...)
+	}
+	if lower {
+		return append(bs, "pm"...)
+	}
+	return append(bs, "PM"...)
+}
+
 func parseYear(str string, bt *brokenTime) (string, error) {
 	if len(str) < 4 {
 		return str, fmt.Errorf("invalid year %q: expected 4 digits", str)
@@ -318,7 +420,19 @@ func appendYear(bs []byte, t time.Time) []byte {
 }
 
 func parseYear2(str string, bt *brokenTime) (string, error) {
-	return str, nil
+	year := 0
+	tail, err := parseFixedInt("year", str, 0, 99, &year)
+	if err != nil {
+		return str, err
+	}
+	// Same pivot as time.Parse: 00-68 -> 2000-2068, 69-99 -> 1969-1999.
+	if year < 69 {
+		year += 2000
+	} else {
+		year += 1900
+	}
+	bt.year = year
+	return tail, nil
 }
 
 func parseMonth(str string, bt *brokenTime) (string, error) {
@@ -386,16 +500,39 @@ func appendMonthDay(bs []byte, t time.Time) []byte {
 	return appendInt2(bs, int(t.Day()))
 }
 
+// parseYearDay parses a one to three digit day of the year. The value is
+// resolved into a month and day once the year is known.
 func parseYearDay(str string, bt *brokenTime) (string, error) {
-	return str, nil
+	i := 0
+	n := 0
+	for i < len(str) && i < 3 && str[i] >= '0' && str[i] <= '9' {
+		n = n*10 + int(str[i]-'0')
+		i++
+	}
+	if i == 0 {
+		return str, fmt.Errorf("invalid day of year %q", str)
+	}
+	bt.yday = n
+	bt.hasYDay = true
+	return str[i:], nil
 }
 
+// parseWeekDay consumes a full weekday name. Weekday values are redundant with
+// the date, so they are accepted but not used to compute the result.
 func parseWeekDay(str string, bt *brokenTime) (string, error) {
-	return str, nil
+	_, tail, err := lookup(longDayNames, str)
+	if err != nil {
+		return str, fmt.Errorf("invalid weekday name %q", str)
+	}
+	return tail, nil
 }
 
 func parseWeekDay3(str string, bt *brokenTime) (string, error) {
-	return str, nil
+	_, tail, err := lookup(shortDayNames, str)
+	if err != nil {
+		return str, fmt.Errorf("invalid weekday name %q", str)
+	}
+	return tail, nil
 }
 
 func parseWeekDay1(str string, bt *brokenTime) (string, error) {
@@ -404,6 +541,55 @@ func parseWeekDay1(str string, bt *brokenTime) (string, error) {
 
 func parseHour(str string, bt *brokenTime) (string, error) {
 	return parseFixedInt("hour", str, 0, 23, &bt.hour)
+}
+
+func parseHour12(str string, bt *brokenTime) (string, error) {
+	hour := 0
+	tail, err := parseFixedInt("hour", str, 1, 12, &hour)
+	if err != nil {
+		return str, err
+	}
+	bt.hour12 = hour
+	bt.hasHour12 = true
+	return tail, nil
+}
+
+// parseDaySpace parses a space-padded or zero-padded day of month.
+func parseDaySpace(str string, bt *brokenTime) (string, error) {
+	if len(str) > 0 && str[0] == ' ' {
+		str = str[1:]
+	}
+	if len(str) == 0 || str[0] < '0' || str[0] > '9' {
+		return str, fmt.Errorf("invalid day %q: expected a number", str)
+	}
+	day := int(str[0] - '0')
+	consumed := 1
+	if len(str) >= 2 && str[1] >= '0' && str[1] <= '9' {
+		day = day*10 + int(str[1]-'0')
+		consumed = 2
+	}
+	if day < 1 || day > 31 {
+		return str, fmt.Errorf("invalid day %d: out of range [1, 31]", day)
+	}
+	bt.day = day
+	return str[consumed:], nil
+}
+
+// parseAMPM parses an AM/PM marker case-insensitively.
+func parseAMPM(str string, bt *brokenTime) (string, error) {
+	if len(str) < 2 {
+		return str, fmt.Errorf("invalid AM/PM marker %q", str)
+	}
+	switch strings.ToUpper(str[:2]) {
+	case "AM":
+		bt.pm = false
+	case "PM":
+		bt.pm = true
+	default:
+		return str, fmt.Errorf("invalid AM/PM marker %q", str[:2])
+	}
+	bt.hasAMPM = true
+	return str[2:], nil
 }
 
 func appendHour(bs []byte, t time.Time) []byte {
