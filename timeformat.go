@@ -2,7 +2,6 @@ package timeformat
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -438,16 +437,14 @@ func parseYear(str string, bt *brokenTime) (string, error) {
 	if len(str) < 4 {
 		return str, fmt.Errorf("invalid year %q: expected 4 digits", str)
 	}
+	year := 0
 	for i := 0; i < 4; i++ {
 		if str[i] < '0' || str[i] > '9' {
 			return str, fmt.Errorf("invalid year %q: expected 4 digits", str)
 		}
+		year = year*10 + int(str[i]-'0')
 	}
-	n, err := strconv.Atoi(str[:4])
-	if err != nil {
-		return str, fmt.Errorf("invalid year %q: %w", str[:4], err)
-	}
-	bt.year = n
+	bt.year = year
 	return str[4:], nil
 }
 
