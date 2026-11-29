@@ -7,10 +7,6 @@ import (
 	"github.com/chen3feng/timeformat"
 )
 
-const (
-	testTimeStr = "2006-01-02 15:04:05"
-)
-
 var (
 	testTime = time.Date(2016, 1, 2, 15, 4, 5, 0, time.UTC)
 )
