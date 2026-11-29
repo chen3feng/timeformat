@@ -52,6 +52,10 @@ func (f *CFormat) init(format string) {
 			f.appendField(fieldKind_Minute2, "minute2")
 		case 'S':
 			f.appendField(fieldKind_Second2, "second2")
+		case 'f':
+			f.appendField(fieldKind_Micro, "microsecond")
+		case 'N':
+			f.appendField(fieldKind_Nano, "nanosecond")
 		case 'a':
 			f.appendField(fieldKind_Weekday3, "weekday")
 		case 'A':
