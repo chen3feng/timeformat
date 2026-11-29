@@ -1,14 +1,24 @@
 package timeformat
 
+import "time"
+
 // CFormat represents a C strftime-style date time format.
 type CFormat struct {
 	baseFormat
 }
 
-// C returns a C strftime-style time format.
+// C returns a C strftime-style time format. Parse uses time.Local for values
+// that do not contain a zone offset.
 func C(format string) Format {
+	return CInLocation(nil, format)
+}
+
+// CInLocation is like C but parses values without a zone offset in loc.
+// A nil loc means time.Local.
+func CInLocation(loc *time.Location, format string) Format {
 	f := CFormat{}
 	f.init(format)
+	f.loc = loc
 	return &f
 }
 
@@ -62,6 +72,10 @@ func (f *CFormat) init(format string) {
 			f.appendField(fieldKind_Weekday, "weekday")
 		case 'j':
 			f.appendField(fieldKind_YearDay, "yearday")
+		case 'z':
+			f.appendField(fieldKind_ZoneOffset, "zone")
+		case 'Z':
+			f.appendField(fieldKind_ZoneName, "zone_name")
 		case 'p':
 			f.appendField(fieldKind_AMPM, "ampm")
 		case 'P':
