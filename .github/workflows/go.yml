@@ -41,7 +41,7 @@ jobs:
       run: go build -v ./...
 
     - name: Test
-      run: go test -race -v ./... -covermode=count -coverprofile=coverage.out
+      run: go test -race -v ./... -covermode=atomic -coverprofile=coverage.out
 
     - name: Coveralls
       if: matrix.go-version == 'stable'
