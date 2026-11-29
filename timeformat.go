@@ -32,30 +32,32 @@ type brokenTime struct {
 type fieldKind int
 
 const (
-	fieldKind_Literal  fieldKind = iota
-	fieldKind_Year4              // 2022
-	fieldKind_Year2              // 22
-	fieldKind_Month              // January
-	fieldKind_Month1             // 1
-	fieldKind_Month2             // 01
-	fieldKind_Month3             // Jan
-	fieldKind_Day                // 1
-	fieldKind_Day2               // 01
-	fieldKind_DaySpace           // ' 1'
-	fieldKind_Hour24             // 15
-	fieldKind_Hour12             // 03
-	fieldKind_Minute             // 5
-	fieldKind_Minute2            // 05
-	fieldKind_Second             // 5
-	fieldKind_Second2            // 05
-	fieldKind_Micro              // 123456
-	fieldKind_Nano               // 123456789
-	fieldKind_Weekday            // Monday
-	fieldKind_Weekday3           // Mon
-	fieldKind_Weekday1           // 1
-	fieldKind_YearDay            // 001
-	fieldKind_AMPM               // AM PM
-	fieldKind_ampm               // am pm
+	fieldKind_Literal    fieldKind = iota
+	fieldKind_Year4                // 2022
+	fieldKind_Year2                // 22
+	fieldKind_Month                // January
+	fieldKind_Month1               // 1
+	fieldKind_Month2               // 01
+	fieldKind_Month3               // Jan
+	fieldKind_Day                  // 1
+	fieldKind_Day2                 // 01
+	fieldKind_DaySpace             // ' 1'
+	fieldKind_Hour24               // 15
+	fieldKind_Hour12               // 03
+	fieldKind_Minute               // 5
+	fieldKind_Minute2              // 05
+	fieldKind_Second               // 5
+	fieldKind_Second2              // 05
+	fieldKind_Micro                // 123456
+	fieldKind_Nano                 // 123456789
+	fieldKind_Weekday              // Monday
+	fieldKind_Weekday3             // Mon
+	fieldKind_Weekday1             // 1
+	fieldKind_YearDay              // 001
+	fieldKind_ZoneOffset           // +0800
+	fieldKind_ZoneName             // CST
+	fieldKind_AMPM                 // AM PM
+	fieldKind_ampm                 // am pm
 )
 
 type fieldSpec struct {
@@ -66,6 +68,9 @@ type fieldSpec struct {
 type baseFormat struct {
 	format string
 	fields []fieldSpec
+	// loc is the location used by Parse when the value has no zone offset.
+	// A nil loc means time.Local.
+	loc *time.Location
 }
 
 var longDayNames = []string{
@@ -178,6 +183,11 @@ func (f *baseFormat) Append(bs []byte, t time.Time) []byte {
 			bs = append(bs, shortDayNames[int(t.Weekday())]...)
 		case fieldKind_YearDay:
 			bs = appendInt(bs, t.YearDay(), 3)
+		case fieldKind_ZoneOffset:
+			bs = appendZoneOffset(bs, t)
+		case fieldKind_ZoneName:
+			name, _ := t.Zone()
+			bs = append(bs, name...)
 		case fieldKind_AMPM:
 			bs = appendAMPM(bs, t, false)
 		case fieldKind_ampm:
@@ -191,7 +201,10 @@ func (f baseFormat) Parse(value string) (time.Time, error) {
 	var bt brokenTime
 	bt.month = time.January
 	bt.day = 1
-	bt.loc = time.Local
+	bt.loc = f.loc
+	if bt.loc == nil {
+		bt.loc = time.Local
+	}
 	if err := f.parse(value, &bt); err != nil {
 		return time.Time{}, err
 	}
@@ -285,6 +298,10 @@ func (f baseFormat) parse(value string, bt *brokenTime) error {
 			value, err = parseWeekDay3(value, bt)
 		case fieldKind_YearDay:
 			value, err = parseYearDay(value, bt)
+		case fieldKind_ZoneOffset:
+			value, err = parseZoneOffset(value, bt)
+		case fieldKind_ZoneName:
+			value, err = parseZoneName(value, bt)
 		case fieldKind_AMPM, fieldKind_ampm:
 			value, err = parseAMPM(value, bt)
 		}
@@ -406,6 +423,20 @@ func appendAMPM(bs []byte, t time.Time, lower bool) []byte {
 		return append(bs, "pm"...)
 	}
 	return append(bs, "PM"...)
+}
+
+// appendZoneOffset appends the numeric UTC offset as +HHMM or -HHMM.
+func appendZoneOffset(bs []byte, t time.Time) []byte {
+	_, offset := t.Zone()
+	if offset < 0 {
+		bs = append(bs, '-')
+		offset = -offset
+	} else {
+		bs = append(bs, '+')
+	}
+	bs = appendInt2(bs, offset/3600)
+	bs = appendInt2(bs, offset%3600/60)
+	return bs
 }
 
 func parseYear(str string, bt *brokenTime) (string, error) {
@@ -600,6 +631,68 @@ func parseAMPM(str string, bt *brokenTime) (string, error) {
 	}
 	bt.hasAMPM = true
 	return str[2:], nil
+}
+
+func twoDigits(s string) (int, bool) {
+	if len(s) < 2 || s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9' {
+		return 0, false
+	}
+	return int(s[0]-'0')*10 + int(s[1]-'0'), true
+}
+
+// parseZoneOffset parses +HHMM, -HHMM, +HH:MM, or -HH:MM and sets the
+// location used for the rest of the value.
+func parseZoneOffset(str string, bt *brokenTime) (string, error) {
+	if len(str) < 5 || (str[0] != '+' && str[0] != '-') {
+		return str, fmt.Errorf("invalid zone offset %q", str)
+	}
+	sign := str[0]
+	digits := str[1:]
+
+	var hour, minute, used int
+	if len(digits) >= 5 && digits[2] == ':' {
+		var ok1, ok2 bool
+		hour, ok1 = twoDigits(digits[0:2])
+		minute, ok2 = twoDigits(digits[3:5])
+		if !ok1 || !ok2 {
+			return str, fmt.Errorf("invalid zone offset %q", str)
+		}
+		used = 6
+	} else {
+		var ok1, ok2 bool
+		hour, ok1 = twoDigits(digits[0:2])
+		minute, ok2 = twoDigits(digits[2:4])
+		if !ok1 || !ok2 {
+			return str, fmt.Errorf("invalid zone offset %q", str)
+		}
+		used = 5
+	}
+	if hour > 23 || minute > 59 {
+		return str, fmt.Errorf("invalid zone offset %q", str)
+	}
+	offset := hour*3600 + minute*60
+	if sign == '-' {
+		offset = -offset
+	}
+	bt.loc = time.FixedZone("", offset)
+	return str[used:], nil
+}
+
+// parseZoneName consumes a zone abbreviation. Abbreviations cannot be mapped
+// to an offset reliably, so the value is accepted but ignored.
+func parseZoneName(str string, bt *brokenTime) (string, error) {
+	i := 0
+	for i < len(str) {
+		c := str[i]
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && c != '/' {
+			break
+		}
+		i++
+	}
+	if i == 0 {
+		return str, fmt.Errorf("invalid zone name %q", str)
+	}
+	return str[i:], nil
 }
 
 func appendHour(bs []byte, t time.Time) []byte {
