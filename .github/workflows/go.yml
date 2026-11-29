@@ -6,32 +6,48 @@ on:
   pull_request:
     branches: [ "master" ]
 
-jobs:
+permissions:
+  contents: read
 
+jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: [ "1.22.x", "stable" ]
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
 
     - name: Set up Go
-      uses: actions/setup-go@v3
+      uses: actions/setup-go@v5
       with:
-        go-version: 1.18
+        go-version: ${{ matrix.go-version }}
+        check-latest: true
+
+    - name: Check formatting
+      run: |
+        unformatted=$(gofmt -l .)
+        if [ -n "$unformatted" ]; then
+          echo "The following files are not gofmt-formatted:"
+          echo "$unformatted"
+          exit 1
+        fi
+
+    - name: Vet
+      run: go vet ./...
 
     - name: Build
       run: go build -v ./...
 
     - name: Test
-      run: go test -v ./... -covermode=count -coverprofile=coverage.out.tmp
-
-    - name: Filter out test_helper
-      run: grep -E -v "/(test_helper)\.go:" coverage.out.tmp > coverage.out
-
-    - name: Convert coverage.out to coverage.lcov
-      uses: jandelgado/gcov2lcov-action@v1.0.9
+      run: go test -race -v ./... -covermode=atomic -coverprofile=coverage.out
 
     - name: Coveralls
-      uses: coverallsapp/github-action@v1.1.2
+      if: matrix.go-version == 'stable'
+      continue-on-error: true
+      uses: coverallsapp/github-action@v2
       with:
-        github-token: ${{ secrets.github_token }}
-        path-to-lcov: coverage.lcov
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        file: coverage.out
+        format: golang

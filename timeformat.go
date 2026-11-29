@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"time"
-	"unsafe"
 )
 
 type Format interface {
@@ -155,25 +154,10 @@ func (f *baseFormat) Append(bs []byte, t time.Time) []byte {
 	return bs
 }
 
-//go:linkname noescape runtime.noescape
-//go:noescape
-func noescape(p unsafe.Pointer) unsafe.Pointer
-
-// //go:nosplit
-// func noescape(p unsafe.Pointer) unsafe.Pointer {
-// 	x := uintptr(p)
-// 	return unsafe.Pointer(x ^ 0)
-// }
-
-//go:nosplit
-func noEscape[T any](p *T) *T {
-	return (*T)(noescape(unsafe.Pointer(p)))
-}
-
 func (f baseFormat) Parse(value string) (t time.Time, err error) {
 	var bt brokenTime
 	bt.loc = time.Local
-	err = f.parse(value, noEscape(&bt))
+	err = f.parse(value, &bt)
 	return time.Date(bt.year, bt.month, bt.day, bt.hour, bt.minute, bt.second, bt.nsec, bt.loc), nil
 }
 
@@ -246,7 +230,7 @@ func appendSignedInt(bs []byte, n int, width int) []byte {
 	for u >= 10 {
 		i--
 		q := u / 10
-		buf[i] = byte('0' + u - q*10)
+		buf[i] = byte('0' + u - q*10) // #nosec G115 -- the remainder is in [0, 9].
 		u = q
 	}
 	i--
@@ -269,7 +253,7 @@ func appendInt(bs []byte, n int, width int) []byte {
 	for u >= 10 {
 		i--
 		q := u / 10
-		buf[i] = byte('0' + u - q*10)
+		buf[i] = byte('0' + u - q*10) // #nosec G115 -- the remainder is in [0, 9].
 		u = q
 	}
 	i--
