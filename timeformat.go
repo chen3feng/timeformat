@@ -48,6 +48,8 @@ const (
 	fieldKind_Minute2            // 05
 	fieldKind_Second             // 5
 	fieldKind_Second2            // 05
+	fieldKind_Micro              // 123456
+	fieldKind_Nano               // 123456789
 	fieldKind_Weekday            // Monday
 	fieldKind_Weekday3           // Mon
 	fieldKind_Weekday1           // 1
@@ -166,6 +168,10 @@ func (f *baseFormat) Append(bs []byte, t time.Time) []byte {
 			bs = appendMinute(bs, t)
 		case fieldKind_Second2:
 			bs = appendSecond(bs, t)
+		case fieldKind_Micro:
+			bs = appendSignedInt(bs, t.Nanosecond()/1000, 6)
+		case fieldKind_Nano:
+			bs = appendSignedInt(bs, t.Nanosecond(), 9)
 		case fieldKind_Weekday:
 			bs = append(bs, longDayNames[int(t.Weekday())]...)
 		case fieldKind_Weekday3:
@@ -269,6 +275,10 @@ func (f baseFormat) parse(value string, bt *brokenTime) error {
 			value, err = parseMinute(value, bt)
 		case fieldKind_Second2:
 			value, err = parseSecond(value, bt)
+		case fieldKind_Micro:
+			value, err = parseFraction("microsecond", value, 6, bt)
+		case fieldKind_Nano:
+			value, err = parseFraction("nanosecond", value, 9, bt)
 		case fieldKind_Weekday:
 			value, err = parseWeekDay(value, bt)
 		case fieldKind_Weekday3:
@@ -610,4 +620,25 @@ func parseSecond(str string, bt *brokenTime) (string, error) {
 
 func appendSecond(bs []byte, t time.Time) []byte {
 	return appendInt2(bs, t.Second())
+}
+
+// parseFraction parses 1 to maxDigits fractional-second digits and scales them
+// to nanoseconds. For example, "5" is 500ms and "123456789" is 123456789ns.
+func parseFraction(field, str string, maxDigits int, bt *brokenTime) (string, error) {
+	i := 0
+	for i < len(str) && i < maxDigits && str[i] >= '0' && str[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return str, fmt.Errorf("invalid %s fraction %q", field, str)
+	}
+	nsec := 0
+	for _, c := range []byte(str[:i]) {
+		nsec = nsec*10 + int(c-'0')
+	}
+	for j := i; j < 9; j++ {
+		nsec *= 10
+	}
+	bt.nsec = nsec
+	return str[i:], nil
 }
