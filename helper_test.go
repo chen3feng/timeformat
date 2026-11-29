@@ -2,37 +2,23 @@ package timeformat_test
 
 import "testing"
 
-func expectFalse(t *testing.T, value bool) {
-	if value {
-		t.Helper()
-		t.Errorf("Expect false, got true")
-	}
-}
-
 func expectTrue(t *testing.T, value bool) {
+	t.Helper()
 	if !value {
-		t.Helper()
-		t.Errorf("Expect true, got false")
+		t.Errorf("expect true, got false")
 	}
 }
 
 func expectEq[T comparable](t *testing.T, a, b T) {
+	t.Helper()
 	if a != b {
-		t.Helper()
-		t.Errorf("Expect %v == %v", a, b)
-	}
-}
-
-func expectNe[T comparable](t *testing.T, a, b T) {
-	if a == b {
-		t.Helper()
-		t.Errorf("Expect %v != %v", a, b)
+		t.Errorf("expect %v == %v", a, b)
 	}
 }
 
 func expectNoError(t *testing.T, err error) {
+	t.Helper()
 	if err != nil {
-		t.Helper()
-		t.Errorf("Expect %v != nil", err)
+		t.Errorf("expect nil error, got %v", err)
 	}
 }

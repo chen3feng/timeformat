@@ -36,23 +36,18 @@ const (
 	fieldKind_Year4                // 2022
 	fieldKind_Year2                // 22
 	fieldKind_Month                // January
-	fieldKind_Month1               // 1
 	fieldKind_Month2               // 01
 	fieldKind_Month3               // Jan
-	fieldKind_Day                  // 1
 	fieldKind_Day2                 // 01
 	fieldKind_DaySpace             // ' 1'
 	fieldKind_Hour24               // 15
 	fieldKind_Hour12               // 03
-	fieldKind_Minute               // 5
 	fieldKind_Minute2              // 05
-	fieldKind_Second               // 5
 	fieldKind_Second2              // 05
 	fieldKind_Micro                // 123456
 	fieldKind_Nano                 // 123456789
 	fieldKind_Weekday              // Monday
 	fieldKind_Weekday3             // Mon
-	fieldKind_Weekday1             // 1
 	fieldKind_YearDay              // 001
 	fieldKind_ZoneOffset           // +0800
 	fieldKind_ZoneName             // CST
@@ -368,7 +363,7 @@ func appendInt(bs []byte, n int, width int) []byte {
 	u := uint(n)
 
 	// Assemble decimal in reverse order.
-	var buf [8]byte
+	var buf [20]byte
 	i := len(buf)
 	for u >= 10 {
 		i--
@@ -574,10 +569,6 @@ func parseWeekDay3(str string, bt *brokenTime) (string, error) {
 		return str, fmt.Errorf("invalid weekday name %q", str)
 	}
 	return tail, nil
-}
-
-func parseWeekDay1(str string, bt *brokenTime) (string, error) {
-	return str, nil
 }
 
 func parseHour(str string, bt *brokenTime) (string, error) {
