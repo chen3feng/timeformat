@@ -154,21 +154,38 @@ func (f *baseFormat) Append(bs []byte, t time.Time) []byte {
 	return bs
 }
 
-func (f baseFormat) Parse(value string) (t time.Time, err error) {
+func (f baseFormat) Parse(value string) (time.Time, error) {
 	var bt brokenTime
+	bt.month = time.January
+	bt.day = 1
 	bt.loc = time.Local
-	err = f.parse(value, &bt)
+	if err := f.parse(value, &bt); err != nil {
+		return time.Time{}, err
+	}
+	if !validDay(bt.year, bt.month, bt.day) {
+		return time.Time{}, fmt.Errorf("invalid date %04d-%02d-%02d", bt.year, bt.month, bt.day)
+	}
 	return time.Date(bt.year, bt.month, bt.day, bt.hour, bt.minute, bt.second, bt.nsec, bt.loc), nil
 }
 
+// validDay reports whether day exists in the given month and year.
+func validDay(year int, month time.Month, day int) bool {
+	if day < 1 || day > 31 {
+		return false
+	}
+	switch month {
+	case time.April, time.June, time.September, time.November:
+		return day <= 30
+	case time.February:
+		if year%4 == 0 && (year%100 != 0 || year%400 == 0) {
+			return day <= 29
+		}
+		return day <= 28
+	}
+	return true
+}
+
 func (f baseFormat) parse(value string, bt *brokenTime) error {
-	// for _, parser := range f.parsers {
-	// 	var err error
-	// 	value, err = parser(value, bt)
-	// 	if err != nil {
-	// 		return err
-	// 	}
-	// }
 	var err error
 	for _, field := range f.fields {
 		switch field.kind {
@@ -195,6 +212,9 @@ func (f baseFormat) parse(value string, bt *brokenTime) error {
 			return err
 		}
 	}
+	if value != "" {
+		return fmt.Errorf("unexpected trailing text %q", value)
+	}
 	return nil
 }
 
@@ -211,8 +231,8 @@ func init() {
 }
 
 func parseString(expected, str string) (string, error) {
-	if str[:len(expected)] != expected {
-		return str, fmt.Errorf("mismatch, expect %v, got %v", expected, str)
+	if len(str) < len(expected) || str[:len(expected)] != expected {
+		return str, fmt.Errorf("mismatch: expected %q, got %q", expected, str)
 	}
 	return str[len(expected):], nil
 }
@@ -277,9 +297,20 @@ func appendInt2(bs []byte, n int) []byte {
 }
 
 func parseYear(str string, bt *brokenTime) (string, error) {
-	n, err := strconv.ParseInt(str[:4], 10, 16)
-	bt.year = int(n)
-	return str[4:], err
+	if len(str) < 4 {
+		return str, fmt.Errorf("invalid year %q: expected 4 digits", str)
+	}
+	for i := 0; i < 4; i++ {
+		if str[i] < '0' || str[i] > '9' {
+			return str, fmt.Errorf("invalid year %q: expected 4 digits", str)
+		}
+	}
+	n, err := strconv.Atoi(str[:4])
+	if err != nil {
+		return str, fmt.Errorf("invalid year %q: %w", str[:4], err)
+	}
+	bt.year = n
+	return str[4:], nil
 }
 
 func appendYear(bs []byte, t time.Time) []byte {
@@ -291,36 +322,48 @@ func parseYear2(str string, bt *brokenTime) (string, error) {
 }
 
 func parseMonth(str string, bt *brokenTime) (string, error) {
-	month, str, err := lookup(longMonthNames, str)
+	month, tail, err := lookup(longMonthNames, str)
 	if err != nil {
-		return str, nil
+		return str, fmt.Errorf("invalid month name %q", str)
 	}
 	bt.month = time.Month(month + 1)
-	return str, nil
+	return tail, nil
 }
 
 func parseMonth3(str string, bt *brokenTime) (string, error) {
-	month, str, err := lookup(shortMonthNames, str)
+	month, tail, err := lookup(shortMonthNames, str)
 	if err != nil {
-		return str, nil
+		return str, fmt.Errorf("invalid month name %q", str)
 	}
 	bt.month = time.Month(month + 1)
-	return str, nil
+	return tail, nil
 }
 
-func parseString2(field, str string, value *int) (string, error) {
+// parseFixedInt parses a zero-padded two-digit number and checks its range.
+func parseFixedInt(field, str string, min, max int, value *int) (string, error) {
 	if len(str) < 2 {
-		return str, fmt.Errorf("invalid %v %v", field, str)
+		return str, fmt.Errorf("invalid %s %q: expected 2 digits", field, str)
 	}
-	*value = int((str[0]-'0')*10 + str[1] - '0')
+	d0, d1 := str[0], str[1]
+	if d0 < '0' || d0 > '9' || d1 < '0' || d1 > '9' {
+		return str, fmt.Errorf("invalid %s %q: expected 2 digits", field, str)
+	}
+	n := int(d0-'0')*10 + int(d1-'0')
+	if n < min || n > max {
+		return str, fmt.Errorf("invalid %s %d: out of range [%d, %d]", field, n, min, max)
+	}
+	*value = n
 	return str[2:], nil
 }
 
-func parseMonth2(str string, bt *brokenTime) (tail string, err error) {
+func parseMonth2(str string, bt *brokenTime) (string, error) {
 	month := 0
-	tail, err = parseString2("month", str, &month)
+	tail, err := parseFixedInt("month", str, 1, 12, &month)
+	if err != nil {
+		return str, err
+	}
 	bt.month = time.Month(month)
-	return
+	return tail, nil
 }
 
 func appendMonth2(bs []byte, t time.Time) []byte {
@@ -336,7 +379,7 @@ func appendMonth(bs []byte, t time.Time) []byte {
 }
 
 func parseMonthDay(str string, bt *brokenTime) (string, error) {
-	return parseString2("day", str, &bt.day)
+	return parseFixedInt("day", str, 1, 31, &bt.day)
 }
 
 func appendMonthDay(bs []byte, t time.Time) []byte {
@@ -360,7 +403,7 @@ func parseWeekDay1(str string, bt *brokenTime) (string, error) {
 }
 
 func parseHour(str string, bt *brokenTime) (string, error) {
-	return parseString2("hour", str, &bt.hour)
+	return parseFixedInt("hour", str, 0, 23, &bt.hour)
 }
 
 func appendHour(bs []byte, t time.Time) []byte {
@@ -368,7 +411,7 @@ func appendHour(bs []byte, t time.Time) []byte {
 }
 
 func parseMinute(str string, bt *brokenTime) (string, error) {
-	return parseString2("minute", str, &bt.minute)
+	return parseFixedInt("minute", str, 0, 59, &bt.minute)
 }
 
 func appendMinute(bs []byte, t time.Time) []byte {
@@ -376,7 +419,7 @@ func appendMinute(bs []byte, t time.Time) []byte {
 }
 
 func parseSecond(str string, bt *brokenTime) (string, error) {
-	return parseString2("second", str, &bt.second)
+	return parseFixedInt("second", str, 0, 59, &bt.second)
 }
 
 func appendSecond(bs []byte, t time.Time) []byte {
