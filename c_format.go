@@ -132,8 +132,5 @@ func (f *CFormat) appendField(kind fieldKind, name string) {
 }
 
 func (f *CFormat) appendStringFormat(s string) {
-	if s == "" {
-		return
-	}
 	f.fields = append(f.fields, fieldSpec{fieldKind_Literal, s})
 }
